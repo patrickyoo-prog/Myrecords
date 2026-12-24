@@ -137,8 +137,15 @@ const DEF={rack:'front',lists:'row',shuffle:false,repeat:'off',needle:true,noise
 let S={v:1,albums:START.map((a,i)=>({id:'s'+i,list:a.list,title:a.title,artist:a.artist,year:'',art:a.art||'',at:Date.now()-i,tracks:a.tracks.map(x=>track({v:x[0],t:x[1],a:a.artist}))})),lists:[],likes:[],recent:[],artists:[],searches:[],last:null,set:{...DEF}};
 try{const o=JSON.parse(localStorage.getItem(KEY));if(o&&Array.isArray(o.albums))S={...S,...o,set:{...DEF,...o.set}}}catch{}
 if(S.set.vinyl){S.set.vin={upright:S.set.vinyl,light:S.set.vinyl};delete S.set.vinyl}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S));return true}catch{toast('Storage is full. Back up in Settings, then remove a few playlists');return false}}
-const idb=(mode,fn)=>new Promise((ok,no)=>{const r=indexedDB.open('myrecords',1);r.onupgradeneeded=()=>r.result.createObjectStore('art');r.onerror=()=>no(r.error);r.onsuccess=()=>{const d=r.result,t=d.transaction('art',mode),q=fn(t.objectStore('art'));t.oncomplete=()=>{ok(q.result);d.close()};t.onerror=()=>{no(t.error);d.close()}}});
+/* The library lives in the browser's large store; the small store keeps a copy while it fits */
+let bigOK=true,smallOK=true,saveT=0,lastWarn=0;
+function save(){S.sv=Date.now();try{localStorage.setItem(KEY,JSON.stringify(S));smallOK=true}catch{smallOK=false}
+  if(bigOK){clearTimeout(saveT);saveT=setTimeout(flush,300);return true}if(!smallOK)cannotSave();return smallOK}
+function flush(){clearTimeout(saveT);saveT=0;if(!bigOK)return;idb('readwrite',s=>s.put(JSON.parse(JSON.stringify(S)),'state'),'kv').then(()=>{if(!smallOK)try{localStorage.removeItem(KEY)}catch{}}).catch(()=>{bigOK=false;if(!smallOK)cannotSave()})}
+function cannotSave(){if(Date.now()-lastWarn<60000)return;lastWarn=Date.now();toast('Changes cannot be saved on this device. Save a backup in Settings')}
+addEventListener('pagehide',()=>{if(saveT)flush()});document.addEventListener('visibilitychange',()=>{if(document.hidden&&saveT)flush()});
+const idb=(mode,fn,store='art')=>new Promise((ok,no)=>{let r;try{r=indexedDB.open('myrecords',2)}catch(e){no(e);return}r.onupgradeneeded=()=>{for(const n of['art','kv'])if(!r.result.objectStoreNames.contains(n))r.result.createObjectStore(n)};r.onerror=()=>no(r.error);r.onblocked=()=>no(Error('blocked'));r.onsuccess=()=>{const d=r.result;try{const t=d.transaction(store,mode),q=fn(t.objectStore(store));t.oncomplete=()=>{ok(q.result);d.close()};t.onerror=t.onabort=()=>{no(t.error);d.close()}}catch(e){d.close();no(e)}}});
+const stored=()=>Promise.race([idb('readonly',s=>s.get('state'),'kv'),new Promise((_,no)=>setTimeout(()=>no(Error('slow')),4000))]);
 const pics={};async function loadPics(){try{const k=await idb('readonly',s=>s.getAllKeys()),v=await idb('readonly',s=>s.getAll());k.forEach((x,i)=>pics[x]=v[i])}catch{}}
 const memo=(()=>{try{return JSON.parse(localStorage.getItem('myrecords.info2'))||{}}catch{return{}}})();
 function remember2(k,v){memo[k]=v;const ks=Object.keys(memo);while(ks.length>50)delete memo[ks.shift()];try{localStorage.setItem('myrecords.info2',JSON.stringify(memo))}catch{}}
@@ -481,8 +488,10 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b){
     case'shuffle':S.set.shuffle=!S.set.shuffle;if(ctx){const i=order[pos];order=S.set.shuffle?shuffled(ctx.tracks.length,i):[...ctx.tracks.keys()];pos=order.indexOf(i)}save();look();break;case'repeat':S.set.repeat={off:'all',all:'one',one:'off'}[S.set.repeat];save();look();break;case'queue':queueSheet();break;case'sleep':sleepSheet();break;case'radio':cur?radio(cur):toast('Play a song first');break;case'style':styleSheet();break;case'like':like(cur);break;case'more':menu(cur,null);break}});
 
 /* ── start ── */
+(async()=>{try{const o=await stored();if(o&&Array.isArray(o.albums)&&(o.sv||0)>=(S.sv||0))S={...S,...o,set:{...DEF,...o.set}};else if(!o)saveT=setTimeout(flush,1500)}catch{bigOK=false}
 const back=signedIn();history.replaceState({n:0},'');if(S.last?.cur){cur=S.last.cur;ctx=S.last.ctx;order=S.last.order||(ctx?[...ctx.tracks.keys()]:[]);pos=S.last.pos||0;if(ctx&&!ctx.tracks[order[pos]]){order=[...ctx.tracks.keys()];pos=0}}
 if(back){tab='lib'}paintRoom();nav();draw();look();loadYT();loadPics().then(()=>{if(Object.keys(pics).length)redraw()});status().then(()=>{if(back)accountV()});syncPicks(true);navigator.storage?.persist?.().catch(()=>{});
+})();
 </script>
 </body>
 </html>
